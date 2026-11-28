@@ -1,24 +1,36 @@
+import AlfredCore
 import AppKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The bubble's picture: your own cropped image if you've set one, otherwise the bundled Alfred.
+/// The bubble's picture: your own cropped image or GIF if you've set one, otherwise the bundled Alfred.
 @MainActor
 final class AvatarStore: ObservableObject {
     @Published private(set) var image: NSImage?
+    /// True when `image` is a GIF with more than one frame, so the bubble plays it.
+    @Published private(set) var isAnimated = false
 
-    /// ~/Library/Application Support/Alfred/avatar.png
-    private let customURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Alfred/avatar.png")
-    }()
+    private static let folder: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Alfred")
+    /// ~/Library/Application Support/Alfred/avatar.png (a still picture)
+    private let stillURL = folder.appendingPathComponent("avatar.png")
+    /// ~/Library/Application Support/Alfred/avatar.gif (an animated one). Only one of the two exists.
+    private let gifURL = folder.appendingPathComponent("avatar.gif")
 
     init() {
-        image = NSImage(contentsOf: customURL) ?? Assets.defaultAvatar
+        if let data = try? Data(contentsOf: gifURL), let gif = NSImage(data: data) {
+            image = gif
+            isAnimated = AnimatedImage.isAnimated(data)
+        } else {
+            image = NSImage(contentsOf: stillURL) ?? Assets.defaultAvatar
+        }
     }
 
-    var hasCustomImage: Bool { FileManager.default.fileExists(atPath: customURL.path) }
+    var hasCustomImage: Bool {
+        FileManager.default.fileExists(atPath: stillURL.path) || FileManager.default.fileExists(atPath: gifURL.path)
+    }
 
     /// Saves a square crop as a 512 × 512 PNG and shows it straight away.
     func setCustom(_ cropped: CGImage) throws {
@@ -33,15 +45,64 @@ final class AvatarStore: ObservableObject {
         guard let scaled = ctx.makeImage(),
               let png = NSBitmapImageRep(cgImage: scaled).representation(using: .png, properties: [:])
         else { throw CocoaError(.fileWriteUnknown) }
-        try FileManager.default.createDirectory(
-            at: customURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try png.write(to: customURL, options: .atomic)
+        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        try png.write(to: stillURL, options: .atomic)
+        try? FileManager.default.removeItem(at: gifURL)
         image = NSImage(data: png)
+        isAnimated = false
+    }
+
+    /// Saves an already cropped, square GIF and starts playing it.
+    func setCustomGIF(_ gif: Data) throws {
+        guard let picture = NSImage(data: gif) else { throw CocoaError(.fileReadCorruptFile) }
+        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        try gif.write(to: gifURL, options: .atomic)
+        try? FileManager.default.removeItem(at: stillURL)
+        image = picture
+        isAnimated = AnimatedImage.isAnimated(gif)
     }
 
     func resetToDefault() {
-        try? FileManager.default.removeItem(at: customURL)
+        try? FileManager.default.removeItem(at: stillURL)
+        try? FileManager.default.removeItem(at: gifURL)
         image = Assets.defaultAvatar
+        isAnimated = false
+    }
+}
+
+/// Plays an animated image (GIF) with AppKit, since SwiftUI's `Image` only shows the first frame.
+/// Set `circular` to clip it to a circle.
+struct AnimatedImageView: NSViewRepresentable {
+    let image: NSImage
+    var circular = false
+
+    final class PlayerView: NSImageView {
+        var circular = false
+        override func layout() {
+            super.layout()
+            layer?.cornerRadius = circular ? min(bounds.width, bounds.height) / 2 : 0
+        }
+        // Clicks and drags go to whatever is around it (the bubble's drag view, the crop square).
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> PlayerView {
+        let view = PlayerView()
+        view.imageScaling = .scaleAxesIndependently
+        view.animates = true
+        view.wantsLayer = true
+        view.layer?.masksToBounds = true
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        return view
+    }
+
+    func updateNSView(_ view: PlayerView, context: Context) {
+        if view.image !== image { view.image = image }
+        view.circular = circular
+        view.needsLayout = true
     }
 }
 
@@ -68,30 +129,37 @@ final class AvatarCropController {
         guard let image = Self.loadOriented(url) else {
             let alert = NSAlert()
             alert.messageText = "Couldn't open that image"
-            alert.informativeText = "Try a PNG, JPEG, HEIC or WebP file."
+            alert.informativeText = "Try a PNG, JPEG, HEIC, WebP or GIF file."
             alert.runModal()
             return
         }
-        showCropper(for: image)
+        // Animated files (GIF, animated PNG or WebP) keep moving in the bubble.
+        let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+        let animated = data.flatMap { AnimatedImage.isAnimated($0) ? $0 : nil }
+        showCropper(for: image, animated: animated)
     }
 
-    private func showCropper(for image: CGImage) {
+    private func showCropper(for image: CGImage, animated: Data?) {
         window?.close()
         let view = CropView(
             image: image,
+            animated: animated.flatMap { NSImage(data: $0) },
             onCancel: { [weak self] in self?.window?.close() },
             onChooseAnother: { [weak self] in
                 self?.window?.close()
                 self?.chooseImage()
             },
-            onSave: { [weak self] cropped in
+            onSave: { [weak self] cropped, unitRect in
                 guard let self else { return }
+                if let animated {
+                    self.saveGIF(animated, unitRect: unitRect)
+                    return
+                }
                 do {
                     try self.avatar.setCustom(cropped)
                     self.window?.close()
                 } catch {
-                    let alert = NSAlert(error: error)
-                    alert.runModal()
+                    NSAlert(error: error).runModal()
                 }
             }
         )
@@ -110,6 +178,23 @@ final class AvatarCropController {
         w.makeKeyAndOrderFront(nil)
     }
 
+    /// Crops every frame off the main thread (big GIFs can take a moment), then saves it.
+    private func saveGIF(_ data: Data, unitRect: CGRect) {
+        Task { [weak self] in
+            let gif = await Task.detached(priority: .userInitiated) {
+                AnimatedImage.croppedGIF(from: data, unitRect: unitRect)
+            }.value
+            guard let self else { return }
+            do {
+                guard let gif else { throw CocoaError(.fileReadCorruptFile) }
+                try self.avatar.setCustomGIF(gif)
+                self.window?.close()
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
     /// Loads an image with its EXIF rotation applied, capped at 4096 px on the long side.
     static func loadOriented(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
@@ -125,10 +210,14 @@ final class AvatarCropController {
 /// Shows the picture with a draggable, resizable 1:1 square. A circle inside the square
 /// shows exactly what the bubble will show.
 struct CropView: View {
+    /// The (first) frame, used for the still crop and the preview.
     let image: CGImage
+    /// Set for GIFs, so the canvas plays while you crop.
+    var animated: NSImage? = nil
     var onCancel: () -> Void
     var onChooseAnother: () -> Void
-    var onSave: (CGImage) -> Void
+    /// The cropped still, and the square as fractions (0...1) of the picture for cropping GIF frames.
+    var onSave: (CGImage, CGRect) -> Void
 
     private static let canvas: CGFloat = 480
     private static let minSide: CGFloat = 40
@@ -157,10 +246,15 @@ struct CropView: View {
 
             ZStack(alignment: .topLeading) {
                 Color.black
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .frame(width: imageRect.width, height: imageRect.height)
-                    .offset(x: imageRect.minX, y: imageRect.minY)
+                Group {
+                    if let animated {
+                        AnimatedImageView(image: animated)
+                    } else {
+                        Image(decorative: image, scale: 1).resizable()
+                    }
+                }
+                .frame(width: imageRect.width, height: imageRect.height)
+                .offset(x: imageRect.minX, y: imageRect.minY)
 
                 // Dim everything outside the square.
                 Path { p in
@@ -213,7 +307,7 @@ struct CropView: View {
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button("Use Image") {
-                    if let cropped = croppedImage() { onSave(cropped) }
+                    if let cropped = croppedImage() { onSave(cropped, unitCrop) }
                 }
                 .keyboardShortcut(.defaultAction)
             }
@@ -290,6 +384,15 @@ struct CropView: View {
         let r = imageRect
         let side = min(r.width, r.height)
         crop = CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side)
+    }
+
+    /// The square as fractions of the picture (0...1, top-left origin).
+    private var unitCrop: CGRect {
+        let r = imageRect
+        guard r.width > 0, r.height > 0 else { return .zero }
+        return CGRect(
+            x: (crop.minX - r.minX) / r.width, y: (crop.minY - r.minY) / r.height,
+            width: crop.width / r.width, height: crop.height / r.height)
     }
 
     /// The square, mapped from the canvas back to the picture's pixels.

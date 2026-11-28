@@ -14,7 +14,7 @@ Personal project. See [PLAN.md](PLAN.md) for the design and decisions.
 - **Reminders.** Add minutes next to a task (90, 1h30 or 1:30) to get a macOS notification later, with Mark Done and Snooze buttons.
 - **Daily history.** See what you added, closed and deleted each day, and what was still open.
 - **Your own quotes.** A card under your tasks shows a different quote each time you open it, from a file you write yourself.
-- **Your own bubble image.** Pick any picture and crop it to a square in a built-in crop tool.
+- **Your own bubble image, even a GIF.** Pick any picture and crop it to a square in a built-in crop tool. Animated GIFs (and animated PNG or WebP) keep playing in the bubble.
 - **Private by default.** Everything stays on your Mac, in a JSON file with daily backups. There are no accounts, servers or tracking.
 
 <table>
@@ -94,7 +94,7 @@ rm -rf ~/Library/Application\ Support/Alfred && defaults delete com.bill-amanjha
 
 ```bash
 make run        # debug build, then launch build/Alfred.app
-make test       # unit tests (day logic, carry-over, reminders, quotes, storage, geometry)
+make test       # unit tests (day logic, carry-over, reminders, quotes, GIF cropping, storage, geometry)
 make install    # release build copied to /Applications (needed for Launch at Login)
 ```
 
@@ -112,7 +112,7 @@ make install    # release build copied to /Applications (needed for Launch at Lo
 | Right-click a task | Mark done, reopen, edit, set or remove a reminder, delete or restore |
 | Esc or click elsewhere | Close the list |
 | Right-click the bubble, or the bat icon in the menu bar | History, show or hide the bubble, quit |
-| Menu → Settings | Change the bubble image (pick a picture, then drag and resize a 1:1 square), go back to the default image, reset the bubble's position, launch at login |
+| Menu → Settings | Change the bubble image (pick a picture or GIF, then drag and resize a 1:1 square), go back to the default image, reset the bubble's position, launch at login |
 
 A small `2d` beside a task means it has been carried over for two days, and 🔔 2:30 pm shows a reminder that's still to come.
 
@@ -174,7 +174,7 @@ python3 -m json.tool Resources/quotes.json
 
 ## Data
 
-Tasks are stored in `~/Library/Application Support/Alfred/tasks.json` (a custom bubble image goes in `avatar.png` next to it), with a daily copy in `backups/` (the last 14 are kept). If the file ever becomes unreadable, it is moved aside rather than overwritten.
+Tasks are stored in `~/Library/Application Support/Alfred/tasks.json` (a custom bubble image goes in `avatar.png` next to it, or `avatar.gif` if it's animated), with a daily copy in `backups/` (the last 14 are kept). If the file ever becomes unreadable, it is moved aside rather than overwritten.
 
 ## Dev aids
 

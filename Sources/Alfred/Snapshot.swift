@@ -27,16 +27,16 @@ enum Snapshot {
         let avatar = AvatarStore()
 
         let side = BubbleController.outerDiameter + BubbleController.margin * 2
-        render(BubbleView(store: store, ui: ui, avatar: avatar).frame(width: side, height: side), to: dir.appendingPathComponent("bubble.png"))
+        render(BubbleView(store: store, ui: ui, avatar: avatar, stillOnly: true).frame(width: side, height: side), to: dir.appendingPathComponent("bubble.png"))
         render(OverlayView(store: store, ui: ui, onClose: {}, plainListForSnapshot: true), to: dir.appendingPathComponent("overlay.png"))
 
         let many = TaskStore(fileStore: nil, now: { now }, initialTasks: (1...120).map {
             TaskItem(title: "Task \($0)", createdAt: now - Double($0) * hour)
         })
-        render(BubbleView(store: many, ui: ui, avatar: avatar).frame(width: side, height: side), to: dir.appendingPathComponent("bubble-99plus.png"))
+        render(BubbleView(store: many, ui: ui, avatar: avatar, stillOnly: true).frame(width: side, height: side), to: dir.appendingPathComponent("bubble-99plus.png"))
         if let url = Bundle.main.url(forResource: "expanded-background", withExtension: "jpg"),
            let photo = AvatarCropController.loadOriented(url) {
-            render(CropView(image: photo, onCancel: {}, onChooseAnother: {}, onSave: { _ in }),
+            render(CropView(image: photo, onCancel: {}, onChooseAnother: {}, onSave: { _, _ in }),
                    to: dir.appendingPathComponent("crop.png"))
         }
         print("Snapshots written to \(dir.path)")

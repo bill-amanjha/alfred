@@ -12,12 +12,17 @@ struct BubbleView: View {
     @ObservedObject var store: TaskStore
     @ObservedObject var ui: UIState
     @ObservedObject var avatar: AvatarStore
+    /// ImageRenderer can't draw AppKit views, so snapshots show a GIF's first frame.
+    var stillOnly = false
 
     var body: some View {
         let count = store.openCount
         ZStack {
             Color.white
-            if let picture = avatar.image {
+            if let picture = avatar.image, avatar.isAnimated, !stillOnly {
+                AnimatedImageView(image: picture, circular: true)
+                    .frame(width: BubbleController.diameter, height: BubbleController.diameter)
+            } else if let picture = avatar.image {
                 Image(nsImage: picture)
                     .resizable()
                     .interpolation(.high)
