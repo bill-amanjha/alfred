@@ -19,3 +19,10 @@ node_modules/
 __pycache__/
 dist/
 build/
+
+# Swift
+.build/
+.swiftpm/
+
+# Your own quotes (see README → Add your own quotes)
+Resources/quotes.json

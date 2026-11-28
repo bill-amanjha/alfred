@@ -1,0 +1,14 @@
+[
+  {
+    "principle": "Your principle",
+    "icon": "⭐️",
+    "text": "Your quote goes here.",
+    "author": "Who said it"
+  },
+  {
+    "principle": "Another principle",
+    "icon": "🔥",
+    "text": "Add as many entries as you like. A different one shows each time you open Alfred.",
+    "author": "You"
+  }
+]
